@@ -1,0 +1,15 @@
+#!/bin/bash
+# 安装前检查：免责声明、python3、官方影视依赖，然后就位载荷（幂等）。
+set -u
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+. "${SELF_DIR}/_common"
+
+trim_agree_ok || trim_fail "请先勾选同意《免责声明》后再安装。"
+command -v python3 >/dev/null 2>&1 || trim_fail "需要 fnOS 自带的 python3。"
+[ -S /var/run/trim_media.sock ] || trim_fail "未检测到官方飞牛影视（/var/run/trim_media.sock），请先安装并启动影视。"
+
+PAYLOAD="$("${SELF_DIR}/_common" 2>/dev/null || true)"
+if [ -n "${PAYLOAD:-}" ] && [ -x "$PAYLOAD/pkg_install.sh" ]; then
+    bash "$PAYLOAD/pkg_install.sh" && exit 0
+fi
+exit 0

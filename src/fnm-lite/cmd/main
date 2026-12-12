@@ -1,0 +1,46 @@
+#!/bin/bash
+# fnm-lite 应用中心 start/stop/status 入口（root）
+set -u
+DIR=/usr/local/fnm_lite
+SOCK=/var/run/trim_media.sock
+LOG=$DIR/pkg.log
+CMDDIR="$(cd "$(dirname "$0")" && pwd)"
+PAYLOAD="$("$CMDDIR/_common" 2>/dev/null || true)"
+
+log() { echo "$(date '+%F %T') main($1): $2" >> "$LOG" 2>/dev/null; }
+
+health() {
+    r=$(curl -s --max-time 3 --unix-socket "$SOCK" http://x/v/fnm/health 2>/dev/null || true)
+    echo "$r" | grep -q '"mitm":1'
+}
+
+case $1 in
+start)
+    log start "payload=${PAYLOAD:-未找到}"
+    if [ -n "$PAYLOAD" ] && [ -x "$PAYLOAD/pkg_install.sh" ]; then
+        bash "$PAYLOAD/pkg_install.sh" >> "$LOG" 2>&1
+    else
+        mkdir -p "$DIR"
+        [ -x "$DIR/setup_units.sh" ] && bash "$DIR/setup_units.sh" >> "$LOG" 2>&1
+        systemctl enable fnm-lite.service >/dev/null 2>&1
+        systemctl restart fnm-lite.service
+    fi
+    for i in $(seq 1 30); do
+        if health; then log start "接管成功"; exit 0; fi
+        sleep 0.5
+    done
+    log start "接管未就绪"
+    exit 1
+    ;;
+stop)
+    log stop "停止接管"
+    systemctl stop fnm-lite.service >/dev/null 2>&1
+    exit 0
+    ;;
+status)
+    if health; then exit 0; else exit 3; fi
+    ;;
+*)
+    exit 1
+    ;;
+esac

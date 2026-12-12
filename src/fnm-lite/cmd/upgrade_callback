@@ -1,0 +1,9 @@
+#!/bin/bash
+# 升级后回调：就位载荷（幂等）。
+set -u
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+PAYLOAD="$("${SELF_DIR}/_common" 2>/dev/null || true)"
+if [ -n "${PAYLOAD:-}" ] && [ -x "$PAYLOAD/pkg_install.sh" ]; then
+    bash "$PAYLOAD/pkg_install.sh" && exit 0
+fi
+exit 0

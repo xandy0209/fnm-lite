@@ -1,0 +1,52 @@
+#!/bin/bash
+# fnm-lite 生命周期公共逻辑：解析载荷目录（不同 fnOS 版本落点不同）。
+# 命中条件：目录里存在 pkg_install.sh。
+set -u
+
+# 安装向导 checkbox 取值归一化：["agree"] / agree / true / 1 / yes / on 都算同意。
+trim_agree_ok() {
+    local raw="${wizard_agree_terms:-}" norm
+    norm="$(printf '%s' "$raw" | tr -d '[]"{}[:space:]' | tr 'A-Z' 'a-z')"
+    case "${norm##*:}" in
+        agree|true|1|yes|on) return 0 ;;
+    esac
+    case "${norm%%,*}" in
+        agree|true|1|yes|on) return 0 ;;
+    esac
+    return 1
+}
+
+trim_fail() {
+    echo "fnm-lite：$*" >&2
+    exit 1
+}
+
+trim_payload() {
+    local c
+    local candidates="
+${TRIM_APPDEST:-}/mitm
+${TRIM_APPDEST:-}/app/mitm
+${TRIM_APPDEST:-}/target/mitm
+${TRIM_APPDEST:-}/target/app/mitm
+/var/apps/fnm-lite/target/mitm
+/var/apps/fnm-lite/app/mitm
+/var/apps/fnm-lite/mitm
+"
+    for c in $candidates; do
+        case "$c" in /*/mitm) ;; *) continue ;; esac
+        if [ -x "$c/pkg_install.sh" ] || [ -x "$c/pkg_uninstall.sh" ]; then
+            echo "$c"
+            return 0
+        fi
+    done
+    if [ -x /usr/local/fnm_lite/pkg_install.sh ]; then
+        echo /usr/local/fnm_lite
+        return 0
+    fi
+    return 1
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    trim_payload
+    exit $?
+fi

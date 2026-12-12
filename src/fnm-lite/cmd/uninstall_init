@@ -1,0 +1,10 @@
+#!/bin/bash
+# 卸载前钩子：拆除接管、还原官方 socket。
+set -u
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+PAYLOAD="$("${SELF_DIR}/_common" 2>/dev/null || true)"
+if [ -n "${PAYLOAD:-}" ] && [ -x "$PAYLOAD/pkg_uninstall.sh" ]; then
+    bash "$PAYLOAD/pkg_uninstall.sh" && exit 0
+fi
+[ -x /usr/local/fnm_lite/pkg_uninstall.sh ] && bash /usr/local/fnm_lite/pkg_uninstall.sh
+exit 0
