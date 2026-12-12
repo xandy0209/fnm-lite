@@ -1,0 +1,14 @@
+appname               = fnm-lite
+version               = 1.0.0
+display_name          = Fn在线影视插件
+desc                  = 给飞牛影视增加在线片源：左侧栏按分类聚合订阅源（电影/剧集/综艺/动漫/短剧等），可直接浏览海报墙；全局搜索也能找到在线资源，点开用自带播放器播放。源由用户在配置页自行填写。通过可逆接管 /var/run/trim_media.sock 实现，不改官方二进制/配置/数据库。插件不含任何影视内容。<br><br><b>配置页：</b><a href="/v/fnm/config" target="_blank">点击打开</a>（若浏览器拦截弹窗，也可直接访问 https://NAS地址/v/fnm/config）
+platform              = all
+source                = thirdparty
+maintainer            = xandy
+maintainer_url        = https://github.com/xandy0209
+distributor           = xandy
+os_min_version        = 1.2.0
+install_dep_apps      = trim.media
+ctl_stop              = true
+checkport             = false
+checksum              = e20d9c6765ebaef0adb086fe2a184e27
