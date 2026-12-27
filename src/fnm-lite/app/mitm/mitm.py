@@ -1467,6 +1467,12 @@ async def forward_to_real(head_line, headers, body_bytes):
     绝不能 while read() 死等 EOF（会卡到 nginx 504）。做法：
       1) 转发时强制 Connection: close，并去掉 hop-by-hop 头；
       2) 读响应时按 Content-Length / chunked 精确读，不全靠 EOF。
+    🔴 v1.0.1 修复：调用方传的是「请求行 + 全部原始头 + 空行」的 raw_head，
+       旧实现把它当第一行后又把所有 header 追加一遍 ⇒ 请求头在 raw_head 的
+       空行处就结束了，后面追出来的 header 全变成「body 前缀」⇒ POST JSON
+       被污染（飞牛影视登录 /v/api/v2/user/loginByPassword 报 Invalid Params）。
+       ⇒ 这里只取第一行作为请求行，header 统一用解析后的字典重建一次；
+         Content-Length 也按实际 body 长度重算，避免 chunked/长度不一致。
     """
     reader = None
     writer = None
@@ -1474,17 +1480,24 @@ async def forward_to_real(head_line, headers, body_bytes):
         reader, writer = await asyncio.wait_for(
             asyncio.open_unix_connection(REAL_SOCK), timeout=10)
 
+        # 只取请求行（防止误传整段 raw head 把 header 拼进 body）
+        req_line = (head_line or b"").split(b"\r\n", 1)[0]
+
         # 重新构造请求头：剔除 hop-by-hop，强制 close
-        out = [head_line]
+        out = [req_line]
+        had_cl = False
         for k, v in (headers or {}).items():
             lk = str(k).lower()
             if lk in ("connection", "keep-alive", "proxy-connection",
-                      "transfer-encoding", "upgrade", "te", "trailer"):
+                      "transfer-encoding", "upgrade", "te", "trailer",
+                      "expect"):
+                continue
+            if lk == "content-length":
+                had_cl = True
                 continue
             out.append(("%s: %s" % (k, v)).encode("latin-1", "replace"))
         out.append(b"Connection: close")
-        if body_bytes and not any(x.lower().startswith(b"content-length:")
-                                  for x in out):
+        if body_bytes or had_cl:
             out.append(b"Content-Length: %d" % len(body_bytes))
         raw = b"\r\n".join(out) + b"\r\n\r\n" + (body_bytes or b"")
         writer.write(raw)
@@ -1583,13 +1596,21 @@ async def read_request(reader):
     path = u.path
     query = urllib.parse.parse_qs(u.query, keep_blank_values=True)
     body = b""
-    cl = int(hdrs.get("content-length") or 0)
-    if cl > 0:
+    try:
+        cl = int(hdrs.get("content-length") or 0)
+    except ValueError:
+        cl = 0
+    te = (hdrs.get("transfer-encoding") or "").lower()
+    if "chunked" in te:
+        # 兼容 chunked 请求体（nginx 上游转发时可能出现无 Content-Length）
+        body = await _read_chunked(reader)
+    elif cl > 0:
         body = await reader.readexactly(cl)
-    # 保留原始请求头字节（转发用）
-    raw_head = head + b"".join(x + b"\r\n" for x in raw_lines) + b"\r\n"
-    return {"raw_head": raw_head, "headers": hdrs, "body": body,
-            "path": path, "query": query, "method": method}
+    # 保留原始请求头字节（调试/兼容用）；转发时只用 head_line + headers 重建
+    req_line = head.rstrip(b"\r\n")
+    raw_head = req_line + b"\r\n" + b"".join(x + b"\r\n" for x in raw_lines) + b"\r\n"
+    return {"head_line": req_line, "raw_head": raw_head, "headers": hdrs,
+            "body": body, "path": path, "query": query, "method": method}
 
 
 def find_guid(*sources):
@@ -1728,7 +1749,7 @@ async def handle_request(req, writer):
 
     # --- 在线媒体库（注入飞牛左侧栏） ---
     if path == "/v/api/v1/mediadb/list":
-        raw = await forward_to_real(req["raw_head"], headers, body)
+        raw = await forward_to_real(req["head_line"], headers, body)
         sep = raw.find(b"\r\n\r\n")
         done = False
         if sep >= 0:
@@ -1749,7 +1770,7 @@ async def handle_request(req, writer):
         return
 
     if path == "/v/api/v1/mediadb/sum":
-        raw = await forward_to_real(req["raw_head"], headers, body)
+        raw = await forward_to_real(req["head_line"], headers, body)
         sep = raw.find(b"\r\n\r\n")
         done = False
         if sep >= 0:
@@ -1866,7 +1887,7 @@ async def handle_request(req, writer):
                 await send_response(writer, 404, b"")
             return
         # 本地海报原样交给官方
-        raw = await forward_to_real(req["raw_head"], headers, body)
+        raw = await forward_to_real(req["head_line"], headers, body)
         writer.write(raw)
         await writer.drain()
         return
@@ -1904,7 +1925,7 @@ async def handle_request(req, writer):
         kw = (query.get("q") or query.get("keyword") or [""])[0]
         log("search/list hit kw=", repr(kw), "query=", list(query.keys()))
         # 先拿官方结果
-        raw = await forward_to_real(req["raw_head"], headers, body)
+        raw = await forward_to_real(req["head_line"], headers, body)
         online = await online_search(kw)
         local = None
         try:
@@ -1978,7 +1999,7 @@ async def handle_request(req, writer):
         return
 
     # --- 默认：转发给官方后端 ---
-    raw = await forward_to_real(req["raw_head"], headers, body)
+    raw = await forward_to_real(req["head_line"], headers, body)
     writer.write(raw)
     try:
         await writer.drain()
